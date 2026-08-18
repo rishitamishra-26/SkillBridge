@@ -1,9 +1,18 @@
-import { useState } from "react";
-import "./App.css";
 
+
+import { useEffect, useState } from "react";
+import "./App.css";
 function App() {
+  useEffect(() => {
+  fetch("http://localhost:5000/api/student")
+    .then((res) => res.json())
+  .then((data) => setStudentData(data))
+    .catch((err) => console.error(err));
+}, []);
+
   const [activePage, setActivePage] = useState("dashboard");
 const [selectedMatch, setSelectedMatch] = useState(null);
+const [studentData, setStudentData] = useState(null);
   const skills = [
   {
     name: "Java",
