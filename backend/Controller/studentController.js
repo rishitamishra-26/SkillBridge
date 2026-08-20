@@ -2,7 +2,7 @@ const Student = require("../models/student");
 
 const getStudents = async (req, res) => {
   try {
-    const students = await Student.find().sort({ createdAt: -1 }).limit(10);
+    const students = await Student.find({ userId: req.auth.sub }).sort({ createdAt: -1 }).limit(10);
     res.status(200).json(students);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -13,6 +13,7 @@ const addStudent = async (req, res) => {
   try {
     const payload = req.body;
     const newStudent = new Student({
+      userId: req.auth.sub,
       name: payload.name,
       branch: payload.branch,
       skills: Array.isArray(payload.skills) ? payload.skills : [],
@@ -31,7 +32,7 @@ const updateStudent = async (req, res) => {
     const payload = req.body;
 
     const updatedStudent = await Student.findByIdAndUpdate(
-      id,
+      { _id: id, userId: req.auth.sub },
       {
         name: payload.name,
         branch: payload.branch,
@@ -53,7 +54,7 @@ const updateStudent = async (req, res) => {
 const deleteStudent = async (req, res) => {
   try {
     const { id } = req.params;
-    const deletedStudent = await Student.findByIdAndDelete(id);
+    const deletedStudent = await Student.findOneAndDelete({ _id: id, userId: req.auth.sub });
 
     if (!deletedStudent) {
       return res.status(404).json({ error: "Student not found" });

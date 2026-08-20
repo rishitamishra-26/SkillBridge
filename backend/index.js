@@ -3,6 +3,7 @@ const express = require("express");
 const cors = require("cors");
 const mongoose = require("mongoose");
 const studentRoutes = require("./Routes/studentRoutes");
+const authRoutes = require("./Routes/authRoutes");
 const Student = require("./models/student");
 
 const app = express();
@@ -54,7 +55,7 @@ mongoose.connect(process.env.MONGO_URI || "mongodb://127.0.0.1:27017/skillbridge
   });
 
 app.get("/", (req, res) => {
-  res.send("SkillBridge backend is running!");
+  res.redirect("http://localhost:5173/");
 });
 
 app.get("/api/health", (req, res) => {
@@ -66,6 +67,7 @@ app.get("/api/health", (req, res) => {
 });
 
 app.use("/api/students", studentRoutes);
+app.use("/api/auth", authRoutes);
 
 app.listen(PORT, () => {
   console.log(`Server is running on http://localhost:${PORT}`);

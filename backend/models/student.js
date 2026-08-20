@@ -9,6 +9,7 @@ const skillSchema = new mongoose.Schema({
 });
 
 const studentSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", index: true },
   name: { type: String, required: true },
   branch: { type: String, required: true },
   skills: [skillSchema],
