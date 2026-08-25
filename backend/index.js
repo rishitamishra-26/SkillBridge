@@ -21,17 +21,17 @@ const seedDefaultStudent = async () => {
       skills: [
         {
           skillName: "React",
-          source: "Frontend project",
-          evidenceLink: "https://example.com/react-project",
-          verified: true,
-          level: 88,
+          evidence: [
+            { type: "project", title: "SkillBridge Frontend", description: "Built a responsive skill passport UI", link: "https://example.com/react-project", status: "verified" },
+          ],
+          level: 100,
         },
         {
           skillName: "Java",
-          source: "Coursework",
-          evidenceLink: "https://example.com/java-coursework",
-          verified: true,
-          level: 80,
+          evidence: [
+            { type: "project", title: "Student Management System", description: "Built a CRUD-based Java application", link: "https://example.com/java-coursework", status: "pending" },
+          ],
+          level: 0,
         },
       ],
     });
