@@ -1,4 +1,7 @@
 const Student = require("../models/student");
+const { verifyEvidence } = require("../Services/evidenceVerificationService");
+const { completeVerification } = require("../Services/verificationCompletionService");
+const { refreshResume } = require("../Services/resumeService");
 
 const calculateSkillLevel = (evidence = []) => {
   const items = Array.isArray(evidence) ? evidence : [];
@@ -28,18 +31,45 @@ const normalizeSkillEvidence = (skill, existingSkills = []) => {
       title: item.title || "Untitled evidence",
       description: item.description || "",
       link: item.link || "",
+      source: item.source || "",
+      issuer: item.issuer || "",
+      credentialId: item.credentialId || "",
+      issueDate: item.issueDate || existingEvidence?.issueDate,
+      fileUrl: item.fileUrl || "",
       status: item.status || (legacyVerified ? "verified" : existingEvidence?.status || "pending"),
+      verificationMessage: item.verificationMessage || existingEvidence?.verificationMessage || "",
+      verificationSignals: item.verificationSignals || existingEvidence?.verificationSignals || [],
     };
   });
 
   return {
     skillName: skill.skillName,
+    category: skill.category || existing?.category || "Other",
+    proficiency: skill.proficiency || existing?.proficiency || "Beginner",
+    experience: skill.experience || existing?.experience || "",
+    learningSource: skill.learningSource || existing?.learningSource || "",
+    description: skill.skillDescription || skill.description || existing?.description || "",
     evidence,
     level: calculateSkillLevel(evidence),
   };
 };
 
 const buildSkills = (skills, existingSkills = []) => (Array.isArray(skills) ? skills : []).map((skill) => normalizeSkillEvidence(skill, existingSkills));
+
+const copyProfileFields = (student, payload) => {
+  ["profileHeadline", "city", "state", "country", "phone", "github", "linkedin", "portfolio", "bio", "careerGoal", "targetRole"].forEach((field) => {
+    if (payload[field] !== undefined) student[field] = payload[field] || "";
+  });
+};
+
+const applyOnboardingState = (student, payload) => {
+  if (payload.onboardingStep !== undefined) student.onboardingStep = Math.max(1, Math.min(3, Number(payload.onboardingStep) || 1));
+  if (payload.onboardingCompleted !== undefined) {
+    const hasRequiredProfile = Boolean(student.name && student.branch && student.college && student.yearSemester);
+    student.onboardingCompleted = payload.onboardingCompleted === true && hasRequiredProfile && student.onboardingStep >= 3;
+    if (student.onboardingCompleted) student.onboardingCompletedAt = student.onboardingCompletedAt || new Date();
+  }
+};
 
 const getStudents = async (req, res) => {
   try {
@@ -60,7 +90,12 @@ const addStudent = async (req, res) => {
       college: payload.college || "",
       yearSemester: payload.yearSemester || "",
       skills: buildSkills(payload.skills),
+      onboardingCompleted: false,
+      onboardingStep: payload.onboardingStep || 1,
     });
+    copyProfileFields(newStudent, payload);
+    applyOnboardingState(newStudent, payload);
+    refreshResume(newStudent);
 
     const savedStudent = await newStudent.save();
     res.status(201).json(savedStudent);
@@ -81,7 +116,11 @@ const updateStudent = async (req, res) => {
     existingStudent.branch = payload.branch;
     existingStudent.college = payload.college || "";
     existingStudent.yearSemester = payload.yearSemester || "";
+    copyProfileFields(existingStudent, payload);
+    applyOnboardingState(existingStudent, payload);
     existingStudent.skills = buildSkills(payload.skills, existingStudent.skills);
+    if (existingStudent.onboardingCompleted && !existingStudent.onboardingCompletedAt) existingStudent.onboardingCompletedAt = new Date();
+    refreshResume(existingStudent);
     const updatedStudent = await existingStudent.save();
 
     res.status(200).json(updatedStudent);
@@ -121,16 +160,22 @@ const updateEvidenceStatus = async (req, res) => {
     const evidence = skill?.evidence.id(req.params.evidenceId);
     if (!evidence) return res.status(404).json({ error: "Evidence not found" });
 
-    if (!isValidEvidenceLink(evidence.link)) {
-      return res.status(400).json({ error: "Add a valid GitHub or evidence link before verifying" });
-    }
-
     if (!["pending", "verified", "rejected"].includes(req.body.status)) {
       return res.status(400).json({ error: "Invalid evidence status" });
     }
 
-    evidence.status = req.body.status;
-    skill.level = calculateSkillLevel(skill.evidence);
+    if (req.body.status === "verified" && !["admin", "verifier"].includes(req.auth.role)) {
+      const result = await verifyEvidence(evidence);
+      evidence.status = result.status;
+      evidence.verificationMessage = result.message;
+      evidence.verificationSignals = result.signals;
+    } else {
+      if (req.body.status === "verified" && !isValidEvidenceLink(evidence.link) && !evidence.fileUrl) {
+        return res.status(400).json({ error: "Add a valid evidence URL or file before verification" });
+      }
+      evidence.status = req.body.status;
+    }
+    completeVerification(student, skill, evidence);
     await student.save();
     res.status(200).json(student);
   } catch (err) {
@@ -138,4 +183,40 @@ const updateEvidenceStatus = async (req, res) => {
   }
 };
 
-module.exports = { getStudents, addStudent, updateStudent, deleteStudent, updateEvidenceStatus };
+const submitEvidenceForVerification = async (req, res) => {
+  try {
+    const student = await Student.findOne({ _id: req.params.id, userId: req.auth.sub });
+    if (!student) return res.status(404).json({ error: "Student not found" });
+    const skill = student.skills.id(req.params.skillId);
+    if (!skill) return res.status(404).json({ error: "Skill not found" });
+    const evidence = skill.evidence.id(req.params.evidenceId);
+    if (!evidence) return res.status(404).json({ error: "Evidence not found" });
+
+    evidence.status = "processing";
+    evidence.verificationMessage = "Evidence received and basic checks are running.";
+    await student.save();
+    const result = await verifyEvidence(evidence);
+    evidence.status = result.status;
+    evidence.verificationMessage = result.message;
+    evidence.verificationSignals = result.signals;
+    completeVerification(student, skill, evidence);
+    await student.save();
+    res.status(200).json(student);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+};
+
+const getResume = async (req, res) => {
+  try {
+    const student = await Student.findOne({ userId: req.auth.sub });
+    if (!student) return res.status(404).json({ error: "Student profile not found" });
+    refreshResume(student);
+    await student.save();
+    res.status(200).json(student.resume);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
+module.exports = { getStudents, addStudent, updateStudent, deleteStudent, updateEvidenceStatus, submitEvidenceForVerification, getResume };

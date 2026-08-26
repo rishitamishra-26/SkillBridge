@@ -1,12 +1,27 @@
 import { useEffect, useState } from "react";
 import "./App.css";
 import { indianInstitutions } from "./data/indianInstitutions";
+import SkillPassport from "./components/SkillPassport";
+import Opportunities from "./components/OpportunityViewEnhanced";
+import ResumePage from "./components/ResumePage";
+import SkillGaps from "./components/SkillGapsView";
 
 const emptyForm = {
   name: "",
   branch: "",
   college: "",
   yearSemester: "",
+  profileHeadline: "",
+  city: "",
+  state: "",
+  country: "India",
+  phone: "",
+  github: "",
+  linkedin: "",
+  portfolio: "",
+  bio: "",
+  careerGoal: "",
+  targetRole: "",
   skills: [{ skillName: "", evidence: [{ type: "project", title: "", description: "", link: "" }] }],
 };
 
@@ -21,6 +36,9 @@ const normalizeSkillName = (name = "") => name.toLowerCase().replace(/[^a-z0-9]/
 
 function App() {
   const [activePage, setActivePage] = useState("dashboard");
+  const [onboardingStep, setOnboardingStep] = useState(1);
+  const [onboardingFinished, setOnboardingFinished] = useState(false);
+  const [showProfileEditor, setShowProfileEditor] = useState(false);
   const [authUser, setAuthUser] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem("skillbridge_user")) || null;
@@ -33,6 +51,7 @@ function App() {
   const [authMessage, setAuthMessage] = useState("");
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [selectedMatch, setSelectedMatch] = useState(null);
+  const [selectedOpportunity, setSelectedOpportunity] = useState(null);
   const [selectedTeam, setSelectedTeam] = useState();
   const [backendStudents, setBackendStudents] = useState([]);
   const [backendStatus, setBackendStatus] = useState({ loading: true, error: "" });
@@ -212,6 +231,7 @@ function App() {
     setStudentForm(emptyForm);
     setEditingId(null);
     setFormMessage("");
+    setShowProfileEditor(false);
   };
 
   const handleFormSubmit = async (event) => {
@@ -224,16 +244,31 @@ function App() {
       branch: studentForm.branch,
       college: studentForm.college,
       yearSemester: studentForm.yearSemester,
-      skills: studentForm.skills.map((skill) => ({
+      profileHeadline: studentForm.profileHeadline,
+      city: studentForm.city,
+      state: studentForm.state,
+      country: studentForm.country,
+      phone: studentForm.phone,
+      github: studentForm.github,
+      linkedin: studentForm.linkedin,
+      portfolio: studentForm.portfolio,
+      bio: studentForm.bio,
+      careerGoal: studentForm.careerGoal,
+      targetRole: studentForm.targetRole,
+      skills: studentForm.skills.filter((skill) => skill.skillName.trim()).map((skill) => ({
         id: skill.id,
         skillName: skill.skillName,
-        evidence: skill.evidence.map((item) => ({ ...item, id: item.id })),
+        evidence: skill.evidence.filter((item) => item.title.trim()).map((item) => ({ ...item, id: item.id })),
       })),
     };
 
     try {
-      const method = editingId ? "PUT" : "POST";
-      const url = editingId ? `${API_URL}/students/${editingId}` : `${API_URL}/students`;
+      const onboardingStudentId = onboardingMode ? profileStudent?._id : null;
+      const targetId = editingId || onboardingStudentId;
+      const method = targetId ? "PUT" : "POST";
+      const url = targetId ? `${API_URL}/students/${targetId}` : `${API_URL}/students`;
+      if (onboardingMode) payload.onboardingCompleted = onboardingStep === 2;
+      if (onboardingMode) payload.onboardingStep = onboardingStep === 1 ? 2 : 3;
 
       const response = await fetch(url, {
         method,
@@ -247,11 +282,21 @@ function App() {
         throw new Error(data.error || "Failed to save student");
       }
 
-      setFormMessage(
-        editingId ? "Student updated successfully." : "Student added successfully."
-      );
-      resetForm();
-      await fetchStudents();
+      if (onboardingMode) {
+        setBackendStudents([data]);
+        if (onboardingStep === 1) {
+          setOnboardingStep(2);
+          setFormMessage("Personal information saved. Add skills and evidence, or continue with an empty profile.");
+        } else {
+          setOnboardingFinished(true);
+          setFormMessage("Profile saved. Welcome to your dashboard.");
+        }
+      } else {
+        setFormMessage(editingId ? "Student updated successfully." : "Student added successfully.");
+        resetForm();
+        await fetchStudents();
+        setShowProfileEditor(false);
+      }
     } catch (error) {
       setFormMessage(error.message || "Something went wrong");
     } finally {
@@ -266,21 +311,45 @@ function App() {
       branch: student.branch || "",
       college: student.college || "",
       yearSemester: student.yearSemester || "",
+      profileHeadline: student.profileHeadline || "",
+      city: student.city || "",
+      state: student.state || "",
+      country: student.country || "India",
+      phone: student.phone || "",
+      github: student.github || "",
+      linkedin: student.linkedin || "",
+      portfolio: student.portfolio || "",
+      bio: student.bio || "",
+      careerGoal: student.careerGoal || "",
+      targetRole: student.targetRole || "",
       skills: student.skills?.length ? student.skills.map((skill) => ({
         id: skill._id,
         skillName: skill.skillName,
+        category: skill.category || "Other",
+        proficiency: skill.proficiency || "Beginner",
+        experience: skill.experience || "",
+        learningSource: skill.learningSource || "",
+        description: skill.description || "",
         evidence: (skill.evidence || []).map((item) => ({
           id: item._id,
           type: item.type,
           title: item.title,
           description: item.description,
           link: item.link,
+          source: item.source,
+          issuer: item.issuer,
+          credentialId: item.credentialId,
+          issueDate: item.issueDate,
+          fileUrl: item.fileUrl,
+          verificationMessage: item.verificationMessage,
+          verificationSignals: item.verificationSignals,
           status: item.status,
         })),
       })) : emptyForm.skills,
     });
     setFormMessage("Editing existing student.");
     setActivePage("dashboard");
+    setShowProfileEditor(true);
   };
 
   const handleDelete = async (studentId) => {
@@ -310,10 +379,9 @@ function App() {
   const handleVerifyEvidence = async (studentId, skillId, evidenceId) => {
     setVerifyingEvidenceId(evidenceId);
     try {
-      const response = await fetch(`${API_URL}/students/${studentId}/skills/${skillId}/evidence/${evidenceId}/status`, {
-        method: "PATCH",
+      const response = await fetch(`${API_URL}/students/${studentId}/skills/${skillId}/evidence/${evidenceId}/verify`, {
+        method: "POST",
         headers: { "Content-Type": "application/json", ...getAuthHeaders() },
-        body: JSON.stringify({ status: "verified" }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || `Verification failed (${response.status})`);
@@ -325,12 +393,16 @@ function App() {
           if (!(skill.id === skillId || skill._id === skillId)) return skill;
           return {
             ...skill,
-            evidence: skill.evidence.map((item) => (item.id === evidenceId || item._id === evidenceId ? { ...item, status: "verified" } : item)),
+            evidence: skill.evidence.map((item) => {
+              const updatedSkill = data.skills?.find((savedSkill) => savedSkill._id === skillId);
+              const updatedEvidence = updatedSkill?.evidence?.find((savedItem) => savedItem._id === evidenceId);
+              return item.id === evidenceId || item._id === evidenceId ? { ...item, ...updatedEvidence, status: updatedEvidence?.status || "processing" } : item;
+            }),
           };
         }),
       }));
       await fetchStudents();
-      setFormMessage("Evidence verified and skill score recalculated.");
+      setFormMessage(data.skills?.some((skill) => skill.evidence?.some((item) => item.status === "verified")) ? "Verification completed and your Skill Passport was updated." : "Evidence submitted for review. It was not marked verified automatically.");
     } catch (error) {
       console.error("Evidence verification failed:", error);
       setFormMessage(error.message || "Evidence verification failed");
@@ -435,7 +507,25 @@ function App() {
   };
   const getSkillReason = (skill, role) => `${skill} is one of the technical skills required for ${role}.`;
   const getMissingReason = (skill, role) => `${skill} is listed as a key requirement for ${role}. Developing it can improve your match.`;
-  const onboardingMode = !backendStatus.loading && !profileStudent;
+  const profileHasPersonalInfo = Boolean(profileStudent?.name && profileStudent?.branch && profileStudent?.college && profileStudent?.yearSemester);
+  const legacyProfileComplete = profileHasPersonalInfo && profileStudent?.skills?.length > 0 && profileStudent?.onboardingStep !== 2;
+  const onboardingMode = !backendStatus.loading && Boolean(profileStudent) && !onboardingFinished && profileStudent?.onboardingCompleted !== true && !legacyProfileComplete;
+  useEffect(() => {
+    if (profileStudent?.onboardingCompleted !== true && profileStudent) {
+      setOnboardingStep(profileStudent.onboardingStep === 2 || profileHasPersonalInfo ? 2 : 1);
+    }
+  }, [profileHasPersonalInfo, profileStudent]);
+  useEffect(() => {
+    if (!onboardingMode || editingId || !profileStudent) return;
+    setStudentForm((current) => ({
+      ...current,
+      name: current.name || profileStudent.name || authUser?.name || "",
+      branch: current.branch || profileStudent.branch || "",
+      college: current.college || profileStudent.college || "",
+      yearSemester: current.yearSemester || profileStudent.yearSemester || "",
+      skills: profileStudent.skills?.length ? profileStudent.skills : current.skills,
+    }));
+  }, [authUser, editingId, onboardingMode, profileStudent]);
   const getSkillStatus = (skill) => {
     const evidence = skill.evidence || [];
     const verifiedCount = evidence.filter((item) => item.status === "verified").length;
@@ -480,51 +570,80 @@ function App() {
     <div className={onboardingMode ? "student-form-card onboarding-form" : "student-form-card"}>
       <div className="section-heading compact-heading">
         <div>
-          <p className="small-label">PROFILE ONBOARDING</p>
-          <h2>{editingId ? "Update your profile" : "Build your skill passport"}</h2>
+          <p className="small-label">{onboardingMode ? `STEP ${onboardingStep} OF 2` : "PROFILE"}</p>
+          <h2>{onboardingMode ? (onboardingStep === 1 ? "Personal information" : "My skills & evidence") : editingId ? "Update your profile" : "Build your skill passport"}</h2>
+          {onboardingMode && <div className="onboarding-progress-label"><span className={onboardingStep === 1 ? "active" : "complete"}>1 Personal Info</span><i>→</i><span className={onboardingStep === 2 ? "active" : ""}>2 My Skills</span><i>→</i><span>3 Dashboard</span></div>}
         </div>
         {editingId && <button type="button" className="text-btn" onClick={resetForm}>Cancel edit</button>}
       </div>
       <form onSubmit={handleFormSubmit} className="student-form">
-        <div className="student-form-grid">
+        {(!onboardingMode || onboardingStep === 1) && <div className="student-form-grid">
           <label><span>Name</span><input type="text" name="name" value={studentForm.name} onChange={handleInputChange} placeholder="Student name" required /></label>
           <label><span>Branch</span><input type="text" name="branch" value={studentForm.branch} onChange={handleInputChange} placeholder="Computer Science" required /></label>
+          <label><span>Profile headline</span><input type="text" name="profileHeadline" value={studentForm.profileHeadline} onChange={handleInputChange} placeholder="Frontend developer in training" /></label>
+          <label><span>City</span><input type="text" name="city" value={studentForm.city} onChange={handleInputChange} placeholder="Bhubaneswar" /></label>
           <label className="college-autocomplete">
             <span>College / University</span>
             <input type="text" name="college" value={studentForm.college} onChange={(event) => updateCollege(event.target.value)} onFocus={() => setCollegeSuggestionsOpen(Boolean(studentForm.college.trim()))} onBlur={() => setTimeout(() => setCollegeSuggestionsOpen(false), 150)} onKeyDown={handleCollegeKeyDown} placeholder="Search your institution" autoComplete="off" role="combobox" aria-expanded={collegeSuggestionsOpen} aria-controls="college-suggestions" aria-autocomplete="list" required />
             {collegeSuggestionsOpen && studentForm.college.trim() && <div className="college-suggestions" id="college-suggestions" role="listbox">{collegeSuggestions.length ? collegeSuggestions.map((college, index) => <button type="button" className={index === activeCollegeIndex ? "college-option active" : "college-option"} key={college} role="option" aria-selected={index === activeCollegeIndex} onMouseDown={(event) => event.preventDefault()} onClick={() => selectCollege(college)}>{college}</button>) : <div className="college-empty">No colleges found</div>}</div>}
           </label>
           <label><span>Year / Semester</span><input type="text" name="yearSemester" value={studentForm.yearSemester} onChange={handleInputChange} placeholder="3rd year / Semester 6" required /></label>
-        </div>
-        <div className="skills-builder">
+          <label><span>State</span><input type="text" name="state" value={studentForm.state} onChange={handleInputChange} placeholder="Odisha" /></label>
+          <label><span>Country</span><input type="text" name="country" value={studentForm.country} onChange={handleInputChange} /></label>
+          <label><span>Phone (optional)</span><input type="tel" name="phone" value={studentForm.phone} onChange={handleInputChange} placeholder="Optional phone number" /></label>
+          <label><span>Career goal</span><input type="text" name="careerGoal" value={studentForm.careerGoal} onChange={handleInputChange} placeholder="Find a frontend internship" /></label>
+          <label><span>Target role</span><input type="text" name="targetRole" value={studentForm.targetRole} onChange={handleInputChange} placeholder="Frontend Developer Intern" /></label>
+          <label><span>GitHub URL</span><input type="url" name="github" value={studentForm.github} onChange={handleInputChange} placeholder="https://github.com/..." /></label>
+          <label><span>LinkedIn URL</span><input type="url" name="linkedin" value={studentForm.linkedin} onChange={handleInputChange} placeholder="https://linkedin.com/in/..." /></label>
+          <label><span>Portfolio URL</span><input type="url" name="portfolio" value={studentForm.portfolio} onChange={handleInputChange} placeholder="https://..." /></label>
+          <label className="full-width-field"><span>Bio</span><textarea name="bio" value={studentForm.bio} onChange={handleInputChange} placeholder="A short profile introduction" /></label>
+        </div>}
+        {(!onboardingMode || onboardingStep === 2) && <div className="skills-builder">
           <div className="section-heading compact-heading"><div><p className="small-label">MY SKILLS</p><h3>Add skills and their evidence</h3></div><button type="button" className="text-btn" onClick={addSkill}>+ Add skill</button></div>
+          {onboardingMode && <p className="onboarding-helper">Add what you have now. Projects, certificates, competitions, internships and courses are optional.</p>}
+          {onboardingMode && <div className="verification-workflow"><span className="active">✓ Evidence received</span><span>○ File/link validated</span><span>○ Skill relevance checked</span><span>○ Final verification</span></div>}
           {studentForm.skills.map((skill, skillIndex) => <div className="skill-builder" key={skill.id || skillIndex}>
-            <label><span>Skill</span><input type="text" value={skill.skillName} onChange={(event) => updateSkill(skillIndex, "skillName", event.target.value)} placeholder="React, Java, Python..." required /></label>
+            <label><span>Skill</span><input type="text" value={skill.skillName} onChange={(event) => updateSkill(skillIndex, "skillName", event.target.value)} placeholder="React, Java, Python..." required={!onboardingMode} /></label>
+            <label><span>Category</span><input type="text" value={skill.category || "Other"} onChange={(event) => updateSkill(skillIndex, "category", event.target.value)} placeholder="Programming, Web Development..." /></label>
+            <label><span>Proficiency</span><select value={skill.proficiency || "Beginner"} onChange={(event) => updateSkill(skillIndex, "proficiency", event.target.value)}><option>Beginner</option><option>Intermediate</option><option>Advanced</option></select></label>
+            <label><span>Experience</span><input type="text" value={skill.experience || ""} onChange={(event) => updateSkill(skillIndex, "experience", event.target.value)} placeholder="Coursework, personal projects..." /></label>
             <div className="evidence-builder"><strong>Evidence for {skill.skillName || "this skill"}</strong>
               {skill.evidence.map((item, evidenceIndex) => <div className="evidence-form-row" key={item.id || evidenceIndex}>
-                <select disabled={item.status === "verified"} value={item.type} onChange={(event) => updateEvidence(skillIndex, evidenceIndex, "type", event.target.value)}><option value="coursework">Coursework</option><option value="project">Project</option><option value="competition">Competition</option><option value="certificate">Micro-credential / Certificate</option><option value="internship">Internship</option><option value="other">Other verified achievement</option></select>
-                <input disabled={item.status === "verified"} value={item.title} onChange={(event) => updateEvidence(skillIndex, evidenceIndex, "title", event.target.value)} placeholder="Evidence title" required />
+                <select disabled={item.status === "verified"} value={item.type} onChange={(event) => updateEvidence(skillIndex, evidenceIndex, "type", event.target.value)}><option value="coursework">Coursework</option><option value="project">Project</option><option value="competition">Competition</option><option value="certificate">Certificate</option><option value="internship">Internship</option><option value="github">GitHub Repository</option><option value="portfolio">Portfolio</option><option value="coding_profile">Coding Profile</option><option value="hackathon">Hackathon Project</option><option value="credential">Credential URL</option><option value="other">Other evidence</option></select>
+                <input disabled={item.status === "verified"} value={item.title} onChange={(event) => updateEvidence(skillIndex, evidenceIndex, "title", event.target.value)} placeholder="Evidence title" required={!onboardingMode} />
                 <input disabled={item.status === "verified"} value={item.description} onChange={(event) => updateEvidence(skillIndex, evidenceIndex, "description", event.target.value)} placeholder="What did you complete or build?" />
                 <input disabled={item.status === "verified"} type="url" value={item.link} onChange={(event) => updateEvidence(skillIndex, evidenceIndex, "link", event.target.value)} placeholder="Evidence link" />
+                <input disabled={item.status === "verified"} value={item.issuer || ""} onChange={(event) => updateEvidence(skillIndex, evidenceIndex, "issuer", event.target.value)} placeholder="Issuer / company (optional)" />
+                <input disabled={item.status === "verified"} value={item.credentialId || ""} onChange={(event) => updateEvidence(skillIndex, evidenceIndex, "credentialId", event.target.value)} placeholder="Credential ID (optional)" />
+                <input disabled={item.status === "verified"} type="date" value={item.issueDate ? String(item.issueDate).slice(0, 10) : ""} onChange={(event) => updateEvidence(skillIndex, evidenceIndex, "issueDate", event.target.value)} />
                 <span className={`evidence-status ${item.status || "pending"}`}>{item.status === "verified" ? "Verified" : item.status === "rejected" ? "Rejected" : "Pending verification"}</span>
+                {item.verificationMessage && <small className="verification-message">{item.verificationMessage}</small>}
                 {item.status === "pending" && <button type="button" className="verify-inline-btn" onClick={() => handleVerifyEvidenceClick(editingId || profileStudent?._id, skill.id || skill._id, item.id || item._id)}>Verify Evidence</button>}
                 {item.status === "verified" && <span className="verified-inline-badge">Verified</span>}
               </div>)}
               <button type="button" className="text-btn" onClick={() => addEvidence(skillIndex)}>+ Add evidence to this skill</button>
             </div>
           </div>)}
-        </div>
-        <div className="form-actions"><button className="primary-btn" type="submit" disabled={submitting}>{submitting ? "Saving..." : editingId ? "Update student" : "Save & Build Passport"}</button></div>
+        </div>}
+        <div className="form-actions">{onboardingMode && onboardingStep === 2 && <button type="button" className="text-btn" onClick={() => setOnboardingStep(1)}>← Back</button>}<button className="primary-btn" type="submit" disabled={submitting}>{submitting ? "Saving..." : onboardingMode ? onboardingStep === 1 ? "Continue →" : "Continue to Dashboard →" : editingId ? "Update student" : "Save & Build Passport"}</button></div>
         {formMessage && <p className="form-message">{formMessage}</p>}
       </form>
     </div>
   );
 
+  const renderSetup = () => (
+    <main className="onboarding-page">
+      <div className="onboarding-shell">
+        {onboardingMode && <section className="onboarding-intro"><p className="small-label">QUICK SETUP</p><h1>Build Your Skill Passport</h1><p>Complete two short setup steps. You can add evidence now or continue with an empty profile and return later.</p><div className="onboarding-steps"><span><b>1</b>Personal Info</span><span>→</span><span><b>2</b>My Skills</span><span>→</span><span><b>3</b>Dashboard</span></div></section>}
+        {showProfileEditor && !onboardingMode && <div className="setup-editor-heading"><p className="small-label">PROFILE SETTINGS</p><h1>Edit Personal Information</h1><p>Update your saved details without changing your skills or evidence.</p></div>}
+        {renderStudentForm()}
+      </div>
+    </main>
+  );
+
   const renderDashboard = () => (
     <>
-      <div className={onboardingMode ? "dashboard-content onboarding-mode" : "dashboard-content"}>
-      {onboardingMode && <section className="onboarding-intro"><p className="small-label">STEP 1 · BUILD YOUR PROFILE</p><h1>Build Your Skill Passport</h1><p>Start with your profile, add the skills you want to prove, and attach evidence. Your dashboard will be calculated after you save.</p><div className="onboarding-steps"><span><b>1</b>Your profile</span><span><b>2</b>Your skills</span><span><b>3</b>Your evidence</span></div></section>}
-      {onboardingMode && renderStudentForm()}
+      <div className="dashboard-content">
       <div className="passport-command-center">
         <div className="command-intro">
           <div>
@@ -563,7 +682,6 @@ function App() {
         <section className="matches-preview-section"><div className="command-section-heading"><div><p className="small-label">OPPORTUNITY SIGNAL</p><h2>Your Best Matches</h2></div><button className="text-btn" onClick={() => setActivePage("matching")}>See all opportunities →</button></div><div className="match-preview-grid">{personalizedMatches.slice(0, 3).map((match) => <article className="match-preview" key={match.company}><div className="preview-top"><div><span>{match.company}</span><h3>{match.role}</h3></div><strong>{match.match}%<small>match</small></strong></div><div className="preview-reasons">{match.skills.map((skill) => <span key={skill}>✓ {skill} verified</span>)}{match.missing.slice(0, 2).map((skill) => <span className="missing-reason" key={skill}>⚠ {skill} needed</span>)}</div><button className="outline-btn" onClick={() => setSelectedMatch(match)}>Why this match?</button></article>)}</div></section>
 
         <section className="gaps-recommendations"><div><div className="command-section-heading"><div><p className="small-label">SKILL GAP DETECTOR</p><h2>Skills holding you back</h2></div></div>{[...new Set(personalizedMatches.flatMap((match) => match.missing))].slice(0, 4).map((skill) => <div className="gap-row" key={skill}><div><strong>{skill}</strong><p>Not yet verified for your target roles</p></div><button className="modal-action" onClick={() => setActivePage("dashboard")}>Build this skill</button></div>)}</div><div><div className="command-section-heading"><div><p className="small-label">SMART RECOMMENDATIONS</p><h2>Recommended for you</h2></div></div>{(recommendedActions.length ? recommendedActions : [{ title: "Add your first evidence", reason: "Verified proof unlocks more accurate matches." }]).map((action) => <div className="recommendation-row" key={action.title}><span>+</span><div><strong>{action.title}</strong><p>{action.reason}</p></div></div>)}</div></section>
-      {!onboardingMode && renderStudentForm()}
       </div>
       <div className="welcome legacy-dashboard-hero">
         <div>
@@ -772,7 +890,21 @@ function App() {
     </>
   );
 
-  const renderPassport = () => (
+  const renderPassport = () => <SkillPassport
+    authUser={authUser}
+    student={profileStudent}
+    matches={personalizedMatches}
+    profileCompletion={profileCompletion}
+    internshipReadiness={internshipReadiness}
+    onAddEvidence={() => { setActivePage("dashboard"); setTimeout(() => document.querySelector(".student-form-card")?.scrollIntoView({ behavior: "smooth" }), 0); }}
+    onNavigate={setActivePage}
+    selectedSkill={selectedSkill}
+    onSelectSkill={setSelectedSkill}
+    onSelectEvidence={setSelectedEvidence}
+    onSelectMatch={setSelectedMatch}
+  />;
+
+  const renderLegacyPassport = () => (
     <div className="passport-page">
       <div className="passport-page-header">
         <div><p className="small-label">VERIFIABLE SKILL PASSPORT</p><h1>Skill Passport</h1><p>Your verified skills, evidence and career readiness in one place.</p></div>
@@ -792,7 +924,7 @@ function App() {
     </div>
   );
 
-  const renderMatching = () => (
+  const renderLegacyMatching = () => (
     <div>
       <div className="page-title">
         <p className="small-label">EXPLAINABLE MATCHING</p>
@@ -841,6 +973,13 @@ function App() {
       </div>
     </div>
   );
+
+  const renderMatching = () => <Opportunities
+    opportunities={personalizedMatches}
+    selectedOpportunity={selectedOpportunity}
+    onSelectOpportunity={setSelectedOpportunity}
+    onBack={() => setSelectedOpportunity(null)}
+  />;
 
   const renderTeams = () => (
     <div>
@@ -915,7 +1054,7 @@ function App() {
     </div>
   );
 
-  const renderGaps = () => (
+  const renderLegacyGaps = () => (
     <div>
       <div className="page-title">
         <p className="small-label">PERSONALIZED DEVELOPMENT</p>
@@ -973,7 +1112,15 @@ function App() {
     </div>
   );
 
+  const renderGaps = () => <SkillGaps
+    opportunities={personalizedMatches}
+    profileSkills={profileSkills}
+    profileReadiness={profileStrength}
+    onNavigate={setActivePage}
+  />;
+
   if (!authUser) return renderAuth();
+  if (onboardingMode || showProfileEditor) return renderSetup();
 
   return (
     <div className="app">
@@ -1006,11 +1153,16 @@ function App() {
           <button className={activePage === "teams" ? "active" : ""} onClick={() => setActivePage("teams")}>
             Teams
           </button>
+
+          <button className={activePage === "resume" ? "active" : ""} onClick={() => setActivePage("resume")}>
+            Career / Resume
+          </button>
         </nav>
 
         <div className="nav-profile">
           <div className="mini-avatar">{getInitials(authUser.name)}</div>
           <span>{authUser.name || "Student"}</span>
+          <button className="profile-edit-link" type="button" onClick={() => handleEdit(profileStudent)}>Edit Profile</button>
           <button className="logout-btn" onClick={handleLogout}>Log out</button>
         </div>
       </header>
@@ -1021,6 +1173,7 @@ function App() {
         {activePage === "matching" && renderMatching()}
         {activePage === "gaps" && renderGaps()}
         {activePage === "teams" && renderTeams()}
+        {activePage === "resume" && <ResumePage apiUrl={API_URL} authHeaders={getAuthHeaders} />}
       </main>
 
       {selectedEvidence && (
@@ -1462,7 +1615,7 @@ export default App;
     </>
   );
 
-  const renderPassport = () => (
+  const renderLegacyPassport = () => (
     <div>
       <div className="page-title">
         <p className="small-label">VERIFIABLE SKILL PASSPORT</p>
@@ -1564,6 +1717,20 @@ export default App;
 
   );
 
+  const renderPassport = () => <SkillPassport
+    authUser={authUser}
+    student={profileStudent}
+    matches={personalizedMatches}
+    profileCompletion={profileCompletion}
+    internshipReadiness={internshipReadiness}
+    onAddEvidence={() => { setActivePage("dashboard"); setTimeout(() => document.querySelector(".student-form-card")?.scrollIntoView({ behavior: "smooth" }), 0); }}
+    onNavigate={setActivePage}
+    selectedSkill={selectedSkill}
+    onSelectSkill={setSelectedSkill}
+    onSelectEvidence={setSelectedEvidence}
+    onSelectMatch={setSelectedMatch}
+  />;
+
   const renderMatching = () => (
     <div>
       <div className="page-title">
@@ -1613,7 +1780,14 @@ export default App;
       </div>
     </div>
   );
-const renderTeams = () => (
+  const renderGaps = () => <SkillGaps
+    opportunities={personalizedMatches}
+    profileSkills={profileSkills}
+    profileReadiness={profileStrength}
+    onNavigate={setActivePage}
+  />;
+
+  const renderTeams = () => (
   <div>
     <div className="page-title">
       <p className="small-label">MULTIDISCIPLINARY TEAM MATCHING</p>

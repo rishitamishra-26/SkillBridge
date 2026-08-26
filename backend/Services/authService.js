@@ -32,8 +32,14 @@ const ensureStudentProfile = async (user) => {
       userId: user._id,
       name: user.name,
       branch: "Computer Science",
+      onboardingCompleted: false,
       skills: [],
     });
+  } else if (!student.onboardingCompleted && student.name && student.branch && student.college && student.yearSemester && student.skills?.length) {
+    student.onboardingCompleted = true;
+    student.onboardingStep = 3;
+    student.onboardingCompletedAt = student.onboardingCompletedAt || new Date();
+    await student.save();
   }
   return student;
 };

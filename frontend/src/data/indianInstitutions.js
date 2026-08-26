@@ -1,5 +1,15 @@
 // Replace this local source with an API response later without changing the autocomplete component.
 export const indianInstitutions = [
+  "Siksha 'O' Anusandhan (SOA) University - ITER, Bhubaneswar",
+  "Kalinga Institute of Industrial Technology (KIIT), Bhubaneswar",
+  "Veer Surendra Sai University of Technology (VSSUT), Burla",
+  "Odisha University of Technology and Research (OUTR), Bhubaneswar",
+  "National Institute of Technology Rourkela (NIT Rourkela)",
+  "College of Engineering and Technology (CET/OUTR), Bhubaneswar",
+  "Government College of Engineering, Keonjhar",
+  "Government College of Engineering, Kalahandi",
+  "Indira Gandhi Institute of Technology, Sarang",
+  "International Institute of Information Technology, Bhubaneswar (IIIT-Bhubaneswar)",
   "A.P. Shah Institute of Technology",
   "Aalborg University India",
   "Acharya Institute of Technology",
