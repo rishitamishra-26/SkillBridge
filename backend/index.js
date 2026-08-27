@@ -5,12 +5,14 @@ const mongoose = require("mongoose");
 const studentRoutes = require("./Routes/studentRoutes");
 const authRoutes = require("./Routes/authRoutes");
 const Student = require("./models/student");
+const path = require("path");
 
 const app = express();
 const PORT = 3000;
 
 app.use(cors());
 app.use(express.json());
+app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 const seedDefaultStudent = async () => {
   const count = await Student.countDocuments();

@@ -43,6 +43,7 @@ const studentSchema = new mongoose.Schema({
   bio: { type: String, default: "" },
   careerGoal: { type: String, default: "" },
   targetRole: { type: String, default: "" },
+  profileImageUrl: { type: String, default: "" },
   onboardingCompleted: { type: Boolean, default: false },
   onboardingStep: { type: Number, enum: [1, 2, 3], default: 1 },
   onboardingCompletedAt: { type: Date },

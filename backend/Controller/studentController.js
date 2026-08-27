@@ -1,4 +1,7 @@
 const Student = require("../models/student");
+const fs = require("fs");
+const path = require("path");
+const User = require("../models/user");
 const { verifyEvidence } = require("../Services/evidenceVerificationService");
 const { completeVerification } = require("../Services/verificationCompletionService");
 const { refreshResume } = require("../Services/resumeService");
@@ -57,7 +60,7 @@ const normalizeSkillEvidence = (skill, existingSkills = []) => {
 const buildSkills = (skills, existingSkills = []) => (Array.isArray(skills) ? skills : []).map((skill) => normalizeSkillEvidence(skill, existingSkills));
 
 const copyProfileFields = (student, payload) => {
-  ["profileHeadline", "city", "state", "country", "phone", "github", "linkedin", "portfolio", "bio", "careerGoal", "targetRole"].forEach((field) => {
+  ["profileHeadline", "city", "state", "country", "phone", "github", "linkedin", "portfolio", "bio", "careerGoal", "targetRole", "profileImageUrl"].forEach((field) => {
     if (payload[field] !== undefined) student[field] = payload[field] || "";
   });
 };
@@ -78,6 +81,31 @@ const getStudents = async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+};
+
+const uploadProfileImage = async (req, res) => {
+  try {
+    const student = await Student.findOne({ _id: req.params.id, userId: req.auth.sub });
+    if (!student) return res.status(404).json({ error: "Student not found" });
+    if (!req.file) return res.status(400).json({ error: "Choose a JPG, JPEG, or PNG image" });
+    student.profileImageUrl = `/uploads/profile/${req.file.filename}`;
+    await student.save();
+    res.status(200).json({ profileImageUrl: student.profileImageUrl });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+};
+
+const removeProfileImage = async (req, res) => {
+  const student = await Student.findOne({ _id: req.params.id, userId: req.auth.sub });
+  if (!student) return res.status(404).json({ error: "Student not found" });
+  if (student.profileImageUrl) {
+    const filePath = path.join(__dirname, "..", student.profileImageUrl.replace(/^\//, ""));
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  }
+  student.profileImageUrl = "";
+  await student.save();
+  res.status(200).json({ profileImageUrl: "" });
 };
 
 const addStudent = async (req, res) => {
@@ -211,7 +239,9 @@ const getResume = async (req, res) => {
   try {
     const student = await Student.findOne({ userId: req.auth.sub });
     if (!student) return res.status(404).json({ error: "Student profile not found" });
-    refreshResume(student);
+    refreshResume(student, { incrementVersion: false });
+    const user = await User.findById(req.auth.sub).select("email");
+    student.resume.profile.email = user?.email || "";
     await student.save();
     res.status(200).json(student.resume);
   } catch (err) {
@@ -219,4 +249,4 @@ const getResume = async (req, res) => {
   }
 };
 
-module.exports = { getStudents, addStudent, updateStudent, deleteStudent, updateEvidenceStatus, submitEvidenceForVerification, getResume };
+module.exports = { getStudents, addStudent, updateStudent, deleteStudent, updateEvidenceStatus, submitEvidenceForVerification, getResume, uploadProfileImage, removeProfileImage };

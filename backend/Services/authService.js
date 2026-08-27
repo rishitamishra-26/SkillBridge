@@ -2,6 +2,8 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../models/user");
 const Student = require("../models/student");
+const { issueOtp, verifyOtp, MAX_ATTEMPTS } = require("./otpService");
+const { sendOtpEmail } = require("./emailService");
 
 const JWT_EXPIRES_IN = "1h";
 
@@ -23,6 +25,7 @@ const sanitizeUser = (user) => ({
   name: user.name,
   email: user.email,
   role: user.role,
+  emailVerified: user.emailVerified !== false,
 });
 
 const ensureStudentProfile = async (user) => {
@@ -55,26 +58,70 @@ const registerUser = async ({ name, email, password }) => {
   }
 
   const passwordHash = await bcrypt.hash(password, 12);
-  const user = await User.create({ name: name.trim(), email: normalizedEmail, passwordHash });
+  const otp = issueOtp();
+  const user = await User.create({ name: name.trim(), email: normalizedEmail, passwordHash, emailVerified: false, emailVerificationCodeHash: otp.hash, emailVerificationExpiresAt: otp.expiresAt, lastVerificationSentAt: new Date() });
   await ensureStudentProfile(user);
+  await sendOtpEmail({ to: user.email, name: user.name, purpose: "EMAIL_VERIFICATION", code: otp.code });
 
-  return { user: sanitizeUser(user), token: createToken(user) };
+  return { user: sanitizeUser(user), verificationRequired: true };
 };
 
 const loginUser = async ({ email, password }) => {
   const normalizedEmail = email.trim().toLowerCase();
-  const user = await User.findOne({ email: normalizedEmail }).select("+passwordHash");
+  const user = await User.findOne({ email: normalizedEmail }).select("+passwordHash +failedLoginAttempts +loginBlockedUntil");
+  if (user?.loginBlockedUntil && user.loginBlockedUntil > new Date()) { const error = new Error("Too many attempts. Try again later."); error.statusCode = 429; throw error; }
   const passwordMatches = user && await bcrypt.compare(password, user.passwordHash);
 
   if (!passwordMatches) {
+    if (user) { user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1; if (user.failedLoginAttempts >= 5) { user.loginBlockedUntil = new Date(Date.now() + 15 * 60 * 1000); user.failedLoginAttempts = 0; } await user.save(); }
     const error = new Error("Invalid email or password");
     error.statusCode = 401;
     throw error;
   }
 
+  user.failedLoginAttempts = 0;
+  user.loginBlockedUntil = undefined;
+  await user.save();
+
+  if (user.emailVerified === false) return { user: sanitizeUser(user), verificationRequired: true };
+
   await ensureStudentProfile(user);
 
   return { user: sanitizeUser(user), token: createToken(user) };
+};
+
+const sendVerificationCode = async (email) => {
+  const user = await User.findOne({ email: email.trim().toLowerCase() }).select("+emailVerificationCodeHash +emailVerificationExpiresAt +emailVerificationAttempts +lastVerificationSentAt");
+  if (!user) return;
+  if (user.lastVerificationSentAt && Date.now() - user.lastVerificationSentAt.getTime() < 45 * 1000) { const error = new Error("Please wait before requesting another code."); error.statusCode = 429; throw error; }
+  const otp = issueOtp(); user.emailVerificationCodeHash = otp.hash; user.emailVerificationExpiresAt = otp.expiresAt; user.emailVerificationAttempts = 0; user.lastVerificationSentAt = new Date(); await user.save(); await sendOtpEmail({ to: user.email, name: user.name, purpose: "EMAIL_VERIFICATION", code: otp.code });
+};
+
+const verifyEmailCode = async (email, code) => {
+  const user = await User.findOne({ email: email.trim().toLowerCase() }).select("+emailVerificationCodeHash +emailVerificationExpiresAt +emailVerificationAttempts");
+  const result = verifyOtp({ code, hash: user?.emailVerificationCodeHash, expiresAt: user?.emailVerificationExpiresAt, attempts: user?.emailVerificationAttempts });
+  if (!result.ok) { if (user && user.emailVerificationCodeHash) { user.emailVerificationAttempts = (user.emailVerificationAttempts || 0) + 1; if (user.emailVerificationAttempts >= MAX_ATTEMPTS) user.emailVerificationCodeHash = undefined; await user.save(); } const error = new Error(result.error); error.statusCode = 400; throw error; }
+  user.emailVerified = true; user.emailVerificationCodeHash = undefined; user.emailVerificationExpiresAt = undefined; user.emailVerificationAttempts = 0; await user.save(); await ensureStudentProfile(user); return { user: sanitizeUser(user), token: createToken(user) };
+};
+
+const requestPasswordReset = async (email) => {
+  const user = await User.findOne({ email: email.trim().toLowerCase() }).select("+passwordResetCodeHash +passwordResetExpiresAt +passwordResetAttempts");
+  if (!user) return;
+  const otp = issueOtp(); user.passwordResetCodeHash = otp.hash; user.passwordResetExpiresAt = otp.expiresAt; user.passwordResetAttempts = 0; await user.save(); await sendOtpEmail({ to: user.email, name: user.name, purpose: "PASSWORD_RESET", code: otp.code });
+};
+
+const verifyResetCode = async (email, code) => {
+  const user = await User.findOne({ email: email.trim().toLowerCase() }).select("+passwordResetCodeHash +passwordResetExpiresAt +passwordResetAttempts");
+  const result = verifyOtp({ code, hash: user?.passwordResetCodeHash, expiresAt: user?.passwordResetExpiresAt, attempts: user?.passwordResetAttempts });
+  if (!result.ok) { if (user) { user.passwordResetAttempts = (user.passwordResetAttempts || 0) + 1; await user.save(); } const error = new Error(result.error); error.statusCode = 400; throw error; }
+  return true;
+};
+
+const resetPassword = async (email, code, password) => {
+  const user = await User.findOne({ email: email.trim().toLowerCase() }).select("+passwordResetCodeHash +passwordResetExpiresAt +passwordResetAttempts");
+  const result = verifyOtp({ code, hash: user?.passwordResetCodeHash, expiresAt: user?.passwordResetExpiresAt, attempts: user?.passwordResetAttempts });
+  if (!result.ok) { const error = new Error(result.error); error.statusCode = 400; throw error; }
+  user.passwordHash = await bcrypt.hash(password, 12); user.passwordResetCodeHash = undefined; user.passwordResetExpiresAt = undefined; user.passwordResetAttempts = 0; await user.save();
 };
 
 const getUserById = async (userId) => {
@@ -133,4 +180,9 @@ module.exports = {
   updateUser,
   deleteUser,
   JWT_EXPIRES_IN,
+  sendVerificationCode,
+  verifyEmailCode,
+  requestPasswordReset,
+  verifyResetCode,
+  resetPassword,
 };
